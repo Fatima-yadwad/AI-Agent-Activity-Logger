@@ -11,7 +11,6 @@ from sqlalchemy import (
     JSON,
     func
 )
-
 from sqlalchemy.dialects.postgresql import UUID
 
 from backend.database.connection import Base
@@ -30,7 +29,7 @@ class Execution(Base):
     execution_mode = Column(String(50), nullable=False)
     final_response = Column(Text, nullable=True)
 
-    status = Column(String(30), default="running")
+    status = Column(String(30), default="running", nullable=False)
 
     started_at = Column(
         DateTime(timezone=True),
@@ -61,7 +60,7 @@ class ActivityLog(Base):
 
     event_type = Column(String(50), nullable=False)
     agent_name = Column(String(100), nullable=True)
-    action_name = Column(String(100), nullable=True)
+    action_name = Column(String(200), nullable=True)
 
     timestamp = Column(
         DateTime(timezone=True),

@@ -8,24 +8,21 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from activity_logging.activity_logger import ActivityLogger
+# Backend imports
+from backend.activity_logging.activity_logger import ActivityLogger
 
-from services.gemini_service import GeminiService
+from backend.services.gemini_service import GeminiService
 
-from agents.requirement_agent import RequirementAgent
-from agents.architect_agent import ArchitectAgent
+from backend.agents.requirement_agent import RequirementAgent
+from backend.agents.architect_agent import ArchitectAgent
 
-from orchestrator.conversation import ConversationOrchestrator
-from orchestrator.round_robin import RoundRobinOrchestrator
-from orchestrator.selector import SelectorOrchestrator
+from backend.orchestrator.conversation import ConversationOrchestrator
+from backend.orchestrator.round_robin import RoundRobinOrchestrator
+from backend.orchestrator.selector import SelectorOrchestrator
 
-from tools.calculator import CalculatorTool
-from tools.tool_registry import ToolRegistry
+from backend.tools.calculator import CalculatorTool
+from backend.tools.tool_registry import ToolRegistry
 
-
-# --------------------------------------------------
-# API INITIALIZATION
-# --------------------------------------------------
 
 router = APIRouter(
     prefix="/api",
@@ -33,19 +30,13 @@ router = APIRouter(
 )
 
 gemini = GeminiService()
-
 activity_logger = ActivityLogger()
 
 tool_registry = ToolRegistry()
 tool_registry.register("calculator", CalculatorTool())
 
 
-# --------------------------------------------------
-# REQUEST MODELS
-# --------------------------------------------------
-
 class ExecuteRequest(BaseModel):
-
     task: str = Field(
         min_length=1,
         max_length=10000
@@ -65,51 +56,29 @@ class ExecuteRequest(BaseModel):
 
 
 class ToolExecuteRequest(BaseModel):
+    tool_name: str = Field(min_length=1)
+    arguments: dict = Field(default_factory=dict)
 
-    tool_name: str = Field(
-        min_length=1
-    )
-
-    arguments: dict = Field(
-        default_factory=dict
-    )
-
-
-# --------------------------------------------------
-# HELPER FUNCTIONS
-# --------------------------------------------------
 
 def current_timestamp():
-
-    return datetime.now(
-        timezone.utc
-    ).isoformat()
+    return datetime.now(timezone.utc).isoformat()
 
 
 def calculate_duration(start_time):
-
     return round(
         (time.perf_counter() - start_time) * 1000,
         2
     )
 
 
-# --------------------------------------------------
-# AGENT EXECUTION ENDPOINT
-# --------------------------------------------------
-
 @router.post("/execute")
 async def execute_agent(request: ExecuteRequest):
 
     execution_id = str(uuid.uuid4())
-
     timestamp = current_timestamp()
-
     start_time = time.perf_counter()
 
     try:
-
-        # Record original user input
         activity_logger.log_event(
             execution_id=execution_id,
             event_type="user_input",
@@ -121,23 +90,13 @@ async def execute_agent(request: ExecuteRequest):
             status="received"
         )
 
-        # ------------------------------------------
-        # CONVERSATION MODE
-        # ------------------------------------------
-
         if request.mode == "conversation":
 
-            orchestrator = ConversationOrchestrator(
-                gemini
-            )
+            orchestrator = ConversationOrchestrator(gemini)
 
             result = await orchestrator.execute(
                 task=request.task
             )
-
-        # ------------------------------------------
-        # ROUND ROBIN MODE
-        # ------------------------------------------
 
         elif request.mode == "round_robin":
 
@@ -146,39 +105,26 @@ async def execute_agent(request: ExecuteRequest):
                 ArchitectAgent(gemini)
             ]
 
-            orchestrator = RoundRobinOrchestrator(
-                agents
-            )
+            orchestrator = RoundRobinOrchestrator(agents)
 
             result = await orchestrator.execute(
                 task=request.task,
                 rounds=request.rounds
             )
 
-        # ------------------------------------------
-        # SELECTOR MODE
-        # ------------------------------------------
-
         elif request.mode == "selector":
 
-            orchestrator = SelectorOrchestrator(
-                gemini
-            )
+            orchestrator = SelectorOrchestrator(gemini)
 
             result = await orchestrator.execute(
                 task=request.task
             )
 
         else:
-
             raise HTTPException(
                 status_code=400,
                 detail="Unsupported execution mode"
             )
-
-        # ------------------------------------------
-        # RECORD AGENT ACTIONS
-        # ------------------------------------------
 
         for event in result["events"]:
 
@@ -186,42 +132,32 @@ async def execute_agent(request: ExecuteRequest):
                 execution_id=execution_id,
                 event_type="agent_action",
                 details=event,
-                status=event.get(
-                    "status",
-                    "completed"
-                )
+                status=event.get("status", "completed")
             )
 
-        # ------------------------------------------
-        # EXECUTION METRICS
-        # ------------------------------------------
-
-        duration_ms = calculate_duration(
-            start_time
-        )
-
+        duration_ms = calculate_duration(start_time)
         usage = result["usage"]
 
-        # Record successful execution
+        final_response = "\n\n".join(
+            f"{item.get('agent_name', 'Agent')}\n"
+            f"{item.get('response', '')}"
+            for item in result["results"]
+        )
+
         activity_logger.log_event(
             execution_id=execution_id,
             event_type="execution_completed",
             details={
                 "mode": request.mode,
                 "duration_ms": duration_ms,
-                "total_tokens": usage["total_tokens"]
+                "total_tokens": usage["total_tokens"],
+                "usage": usage,
+                "final_response": final_response
             },
             status="completed"
         )
 
-        # Retrieve complete execution trace
-        events = activity_logger.get_events(
-            execution_id
-        )
-
-        # ------------------------------------------
-        # API RESPONSE
-        # ------------------------------------------
+        events = activity_logger.get_events(execution_id)
 
         return {
             "execution_id": execution_id,
@@ -240,19 +176,20 @@ async def execute_agent(request: ExecuteRequest):
 
     except Exception as exc:
 
-        duration_ms = calculate_duration(
-            start_time
-        )
+        duration_ms = calculate_duration(start_time)
 
-        activity_logger.log_event(
-            execution_id=execution_id,
-            event_type="execution_failed",
-            details={
-                "error": str(exc),
-                "duration_ms": duration_ms
-            },
-            status="failed"
-        )
+        try:
+            activity_logger.log_event(
+                execution_id=execution_id,
+                event_type="execution_failed",
+                details={
+                    "error": str(exc),
+                    "duration_ms": duration_ms
+                },
+                status="failed"
+            )
+        except Exception:
+            pass
 
         raise HTTPException(
             status_code=500,
@@ -260,44 +197,93 @@ async def execute_agent(request: ExecuteRequest):
         )
 
 
-# --------------------------------------------------
-# TOOL LIST ENDPOINT
-# --------------------------------------------------
+@router.get("/executions")
+def get_executions():
+    return activity_logger.get_executions()
+
+
+@router.get("/executions/{execution_id}")
+def get_execution_details(execution_id: str):
+
+    try:
+        result = activity_logger.get_execution_details(
+            execution_id
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid execution ID"
+        )
+
+    if result is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Execution not found"
+        )
+
+    return result
+
+
+@router.get("/executions/{execution_id}/logs")
+def get_execution_logs(execution_id: str):
+
+    try:
+        return activity_logger.get_events(execution_id)
+
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid execution ID"
+        )
+
+
+@router.get("/logs")
+def get_activity_logs(
+    execution_id: str | None = Query(default=None)
+):
+
+    try:
+        events = activity_logger.get_events(execution_id)
+
+    except ValueError:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid execution ID"
+        )
+
+    return {
+        "total_events": len(events),
+        "events": events
+    }
+
+
+@router.get("/statistics")
+def get_execution_statistics():
+    return activity_logger.get_statistics()
+
 
 @router.get("/tools")
 def list_tools():
-
     return {
         "tools": tool_registry.list_tools()
     }
 
 
-# --------------------------------------------------
-# TOOL EXECUTION ENDPOINT
-# --------------------------------------------------
-
 @router.post("/tools/execute")
 def execute_tool(request: ToolExecuteRequest):
 
     execution_id = str(uuid.uuid4())
-
-    timestamp = current_timestamp()
-
     start_time = time.perf_counter()
 
     try:
-
-        # Execute the actual registered tool
         result = tool_registry.execute(
             request.tool_name,
             **request.arguments
         )
 
-        duration_ms = calculate_duration(
-            start_time
-        )
+        duration_ms = calculate_duration(start_time)
 
-        # Record actual tool invocation
         activity_logger.log_event(
             execution_id=execution_id,
             event_type="tool_call",
@@ -310,31 +296,16 @@ def execute_tool(request: ToolExecuteRequest):
             status="completed"
         )
 
-        events = activity_logger.get_events(
-            execution_id
-        )
-
         return {
             "execution_id": execution_id,
-            "timestamp": timestamp,
+            "timestamp": current_timestamp(),
             "status": "completed",
             "result": result,
             "duration_ms": duration_ms,
-            "events": events
+            "events": activity_logger.get_events(execution_id)
         }
 
     except (ValueError, TypeError) as exc:
-
-        activity_logger.log_event(
-            execution_id=execution_id,
-            event_type="tool_call",
-            details={
-                "tool_name": request.tool_name,
-                "arguments": request.arguments,
-                "error": str(exc)
-            },
-            status="failed"
-        )
 
         raise HTTPException(
             status_code=400,
@@ -347,30 +318,3 @@ def execute_tool(request: ToolExecuteRequest):
             status_code=500,
             detail=f"Tool execution failed: {str(exc)}"
         )
-
-
-# --------------------------------------------------
-# ACTIVITY LOG RETRIEVAL ENDPOINT
-# --------------------------------------------------
-
-@router.get("/logs")
-def get_activity_logs(
-    execution_id: str | None = Query(
-        default=None
-    )
-):
-
-    events = activity_logger.get_events(
-        execution_id
-    )
-
-    return {
-        "total_events": len(events),
-        "events": events
-    }
-
-
-@router.get("/statistics")
-def get_execution_statistics():
-
-    return activity_logger.get_statistics()

@@ -1,7 +1,7 @@
 
 import asyncio
 
-from services.gemini_service import GeminiService
+from backend.services.gemini_service import GeminiService
 
 
 class BaseAgent:

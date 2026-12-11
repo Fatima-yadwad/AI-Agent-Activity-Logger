@@ -1,7 +1,7 @@
 
 from typing import Sequence
 
-from agents.base_agent import BaseAgent
+from backend.agents.base_agent import BaseAgent
 
 
 class RoundRobinOrchestrator:

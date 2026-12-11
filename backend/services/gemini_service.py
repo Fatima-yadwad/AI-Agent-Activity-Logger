@@ -1,9 +1,10 @@
 
 import re
+
 from google import genai
 from google.genai import types
 
-from config import (
+from backend.config import (
     GEMINI_API_KEY,
     GEMINI_MODEL,
     LLM_MODE
@@ -13,14 +14,11 @@ from config import (
 class GeminiService:
 
     def __init__(self):
-
         self.mode = LLM_MODE
         self.model = GEMINI_MODEL
-
         self.client = None
 
         if self.mode == "real":
-
             self.client = genai.Client(
                 api_key=GEMINI_API_KEY
             )
@@ -30,7 +28,6 @@ class GeminiService:
         prompt: str,
         system_instruction: str = ""
     ):
-
         if self.mode == "mock":
             return self._mock_generate(
                 prompt,
@@ -47,13 +44,7 @@ class GeminiService:
         prompt: str,
         system_instruction: str
     ):
-
-        # Local development simulation.
-        # No external API request is made.
-
-        combined = (
-            system_instruction + "\n" + prompt
-        )
+        combined = system_instruction + "\n" + prompt
 
         word_count = len(
             re.findall(r"\w+", combined)
@@ -85,9 +76,7 @@ class GeminiService:
             "text": response_text,
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
-            "total_tokens": (
-                input_tokens + output_tokens
-            ),
+            "total_tokens": input_tokens + output_tokens,
             "usage_source": "estimated_mock",
             "model": "mock-gemini"
         }
@@ -97,7 +86,6 @@ class GeminiService:
         prompt: str,
         system_instruction: str
     ):
-
         response = self.client.models.generate_content(
             model=self.model,
             contents=prompt,

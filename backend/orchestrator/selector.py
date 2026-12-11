@@ -1,7 +1,7 @@
 
-from agents.requirement_agent import RequirementAgent
-from agents.architect_agent import ArchitectAgent
-from services.gemini_service import GeminiService
+from backend.agents.requirement_agent import RequirementAgent
+from backend.agents.architect_agent import ArchitectAgent
+from backend.services.gemini_service import GeminiService
 
 
 class SelectorOrchestrator:

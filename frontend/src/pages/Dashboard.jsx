@@ -1,5 +1,6 @@
 
 import { useState } from "react";
+import api, { getExecutionLogs } from "../services/api";
 
 const modes = [
   {
@@ -22,62 +23,155 @@ const modes = [
   },
 ];
 
-const sampleLogs = [
-  {
-    time: "09:30:01",
-    type: "USER INPUT",
-    description: "User submitted a task.",
-    icon: "↗",
-    color: "blue",
-  },
-  {
-    time: "09:30:02",
-    type: "AGENT ACTION",
-    description: "Agent analyzed the task.",
-    icon: "✳",
-    color: "green",
-  },
-  {
-    time: "09:30:03",
-    type: "TOOL CALL",
-    description: "Calculation tool executed successfully.",
-    icon: "⌘",
-    color: "orange",
-  },
-  {
-    time: "09:30:04",
-    type: "FINAL RESPONSE",
-    description: "Agent prepared a response.",
-    icon: "✓",
-    color: "green",
-  },
-];
+function getEventDescription(event) {
+  const details = event.details || {};
 
-const sampleMetrics = [
-  { label: "Response time", value: "2.4s", icon: "◷" },
-  { label: "Agent actions", value: "3", icon: "✳" },
-  { label: "Tool calls", value: "2", icon: "⌘" },
-  { label: "Tokens used", value: "450", icon: "▤" },
-];
+  if (typeof details === "string") return details;
+
+  return (
+    details.description ||
+    details.content ||
+    details.action ||
+    details.message ||
+    details.tool_name ||
+    event.event_type ||
+    "Activity recorded"
+  );
+}
+
+function getEventTime(event) {
+  const value = event.timestamp || event.created_at;
+
+  if (!value) return "—";
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime())
+    ? String(value)
+    : date.toLocaleTimeString();
+}
+
+function formatEventType(event) {
+  const type = event.event_type || event.type || "EVENT";
+
+  return type.replaceAll("_", " ").toUpperCase();
+}
 
 function Dashboard() {
   const [mode, setMode] = useState("conversation");
   const [task, setTask] = useState("");
   const [response, setResponse] = useState("");
-  const [hasRun, setHasRun] = useState(false);
+  const [events, setEvents] = useState([]);
+  const [metrics, setMetrics] = useState({
+    duration: "—",
+    actions: "—",
+    toolCalls: "—",
+    tokens: "—",
+  });
+  const [executionId, setExecutionId] = useState("");
+  const [status, setStatus] = useState("Awaiting execution");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const [activeSection, setActiveSection] = useState("workspace");
 
   const currentMode = modes.find((item) => item.id === mode);
 
-  const runPreview = () => {
-    if (!task.trim()) return;
+  const runAgent = async () => {
+    if (!task.trim() || loading) return;
 
-    setResponse(
-      `This is a frontend demonstration of the ${currentMode.name} execution mode.\n\nYour task:\n"${task.trim()}"\n\nThe interface is ready to display the actual AI agent response, agent actions, tool results and token usage once the backend is connected.`
-    );
+    setLoading(true);
+    setError("");
+    setResponse("");
+    setEvents([]);
+    setExecutionId("");
+    setStatus("Executing");
 
-    setHasRun(true);
-    setActiveSection("workspace");
+    try {
+      // Send the task to the FastAPI backend.
+      const result = await api.post("/execute", {
+        task: task.trim(),
+        mode,
+        rounds: 1,
+      });
+
+      const data = result.data;
+
+      setExecutionId(data.execution_id || "");
+      setStatus(data.status || "completed");
+
+      // Display the actual agent responses.
+      const results = Array.isArray(data.results) ? data.results : [];
+
+      const finalResponse = results
+        .map((item) => {
+          const agentName = item.agent_name || item.agent || "Agent";
+          const agentResponse = item.response || item.output || "";
+
+          return `${agentName}\n${agentResponse}`;
+        })
+        .filter(Boolean)
+        .join("\n\n");
+
+      setResponse(
+        finalResponse ||
+          data.final_response ||
+          "The execution completed, but the backend did not return response text."
+      );
+
+      // Retrieve the saved events from the database through the API.
+      let savedEvents = Array.isArray(data.events) ? data.events : [];
+
+      if (data.execution_id) {
+        try {
+          const logData = await getExecutionLogs(data.execution_id);
+
+          if (Array.isArray(logData)) {
+            savedEvents = logData;
+          } else if (Array.isArray(logData.events)) {
+            savedEvents = logData.events;
+          }
+        } catch {
+          // Keep the events returned by the execution endpoint
+          // if the separate logs request fails.
+        }
+      }
+
+      setEvents(savedEvents);
+
+      const usage = data.usage || {};
+
+      const agentActions = savedEvents.filter((event) =>
+        (event.event_type || "").includes("agent_action")
+      ).length;
+
+      const toolCalls = savedEvents.filter((event) =>
+        (event.event_type || "").includes("tool_call")
+      ).length;
+
+      setMetrics({
+        duration:
+          data.duration_ms != null
+            ? `${(data.duration_ms / 1000).toFixed(2)}s`
+            : "—",
+        actions: String(agentActions),
+        toolCalls: String(toolCalls),
+        tokens: String(usage.total_tokens ?? "—"),
+      });
+
+      setActiveSection("workspace");
+    } catch (err) {
+      const message =
+        err.response?.data?.detail ||
+        err.message ||
+        "Could not connect to the backend.";
+
+      setError(message);
+      setStatus("Execution failed");
+      setResponse("");
+      setEvents([]);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const navigateTo = (section) => {
@@ -91,13 +185,10 @@ function Dashboard() {
 
   return (
     <div className="app-shell">
-
       {/* SIDEBAR */}
       <aside className="sidebar">
-
         <div className="brand">
           <div className="brand-mark">✳</div>
-
           <div>
             <h2>Agent Monitor</h2>
             <p>Multi-Agent Platform</p>
@@ -106,7 +197,7 @@ function Dashboard() {
 
         <div className="sidebar-status">
           <span className="status-dot"></span>
-          <span>System Ready</span>
+          <span>{loading ? "Executing..." : "Backend Connected"}</span>
         </div>
 
         <div className="nav-section">
@@ -143,7 +234,7 @@ function Dashboard() {
             }`}
             onClick={() => navigateTo("logs")}
           >
-            <span className="nav-icon">☷</span>
+            <span className="nav-icon">◷</span>
             <span>Execution Logs</span>
           </button>
 
@@ -169,8 +260,6 @@ function Dashboard() {
 
       {/* MAIN CONTENT */}
       <main className="main-content">
-
-        {/* TOP HEADER */}
         <header className="topbar">
           <div className="breadcrumb">
             <span>Workspace</span>
@@ -179,23 +268,19 @@ function Dashboard() {
           </div>
 
           <div className="topbar-right">
-            <span className="preview-label">
-              FRONTEND PREVIEW
-            </span>
-
+            <span className="preview-label">LIVE BACKEND</span>
             <div className="user-avatar">U</div>
           </div>
         </header>
 
         <div className="content-container">
-
           {/* PAGE HEADING */}
           <section className="page-heading" id="workspace">
             <div>
-              <p className="eyebrow">MULTI-AGENT EXECUTION & OBSERVABILITY</p>
-
+              <p className="eyebrow">
+                MULTI-AGENT EXECUTION & OBSERVABILITY
+              </p>
               <h1>AI Agent Activity Monitor</h1>
-
               <p className="page-description">
                 Monitor agent execution, inspect tool activity and
                 understand every step of your AI workflow.
@@ -204,22 +289,19 @@ function Dashboard() {
 
             <div className="system-ready">
               <span className="status-dot"></span>
-              System Ready
+              {loading ? "Execution in progress" : "System Ready"}
             </div>
           </section>
 
           {/* WORKSPACE */}
           <section className="workspace-card">
-
             <div className="section-heading">
               <div>
                 <p className="section-kicker">AGENT WORKSPACE</p>
                 <h2>Start a new execution</h2>
               </div>
 
-              <span className="mode-badge">
-                {currentMode.name}
-              </span>
+              <span className="mode-badge">{currentMode.name}</span>
             </div>
 
             <div className="mode-description">
@@ -240,28 +322,40 @@ function Dashboard() {
               value={task}
               onChange={(event) => setTask(event.target.value)}
               rows={5}
+              disabled={loading}
             />
 
             <div className="input-footer">
               <span>Describe your task in natural language.</span>
-
               <span>{task.length} characters</span>
             </div>
 
             <div className="workspace-actions">
               <button
                 className="run-button"
-                onClick={runPreview}
-                disabled={!task.trim()}
+                onClick={runAgent}
+                disabled={!task.trim() || loading}
               >
-                <span>▶</span>
-                Run Agent
+                <span>{loading ? "◌" : "▶"}</span>
+                {loading ? "Running Agent..." : "Run Agent"}
               </button>
 
               <span className="preview-note">
-                Preview mode · Backend integration pending
+                {loading ? "Waiting for backend response..." : status}
               </span>
             </div>
+
+            {error && (
+              <p className="logs-subtitle" role="alert">
+                Error: {error}
+              </p>
+            )}
+
+            {executionId && (
+              <p className="logs-subtitle">
+                Execution ID: {executionId}
+              </p>
+            )}
           </section>
 
           {/* AGENT RESPONSE */}
@@ -272,24 +366,24 @@ function Dashboard() {
                 <h2>Agent Response</h2>
               </div>
 
-              <span className="response-status">
-                {hasRun ? "Preview generated" : "Awaiting execution"}
-              </span>
+              <span className="response-status">{status}</span>
             </div>
 
             {response ? (
               <div className="response-content">
                 <div className="response-icon">✳</div>
-                <p>{response}</p>
+                <p style={{ whiteSpace: "pre-wrap" }}>{response}</p>
               </div>
             ) : (
               <div className="response-placeholder">
                 <div className="placeholder-icon">✧</div>
                 <p>
-                  The final response will appear here after execution.
+                  {loading
+                    ? "Your agent is processing the task..."
+                    : "The final response will appear here after execution."}
                 </p>
                 <span>
-                  Enter a task above to preview the workspace.
+                  Enter a task above and select Run Agent.
                 </span>
               </div>
             )}
@@ -297,7 +391,6 @@ function Dashboard() {
 
           {/* STATISTICS */}
           <section className="statistics-section" id="statistics">
-
             <div className="section-heading statistics-heading">
               <div>
                 <p className="section-kicker">PERFORMANCE OVERVIEW</p>
@@ -305,12 +398,33 @@ function Dashboard() {
               </div>
 
               <span className="illustrative-tag">
-                Illustrative values
+                Latest execution
               </span>
             </div>
 
             <div className="metrics-grid">
-              {sampleMetrics.map((metric, index) => (
+              {[
+                {
+                  label: "Response time",
+                  value: metrics.duration,
+                  icon: "◷",
+                },
+                {
+                  label: "Agent actions",
+                  value: metrics.actions,
+                  icon: "✳",
+                },
+                {
+                  label: "Tool calls",
+                  value: metrics.toolCalls,
+                  icon: "⌘",
+                },
+                {
+                  label: "Tokens used",
+                  value: metrics.tokens,
+                  icon: "▤",
+                },
+              ].map((metric, index) => (
                 <div className="metric-card" key={metric.label}>
                   <div className={`metric-icon metric-icon-${index}`}>
                     {metric.icon}
@@ -329,70 +443,68 @@ function Dashboard() {
             </div>
 
             <p className="statistics-caption">
-              Sample values for interface demonstration only.
-              Actual metrics will be calculated from backend execution data.
+              Values are taken from the latest backend execution.
             </p>
           </section>
 
           {/* EXECUTION LOGS */}
           <section className="logs-section" id="logs">
-
             <div className="section-heading">
               <div>
                 <p className="section-kicker">EXECUTION TRACE</p>
                 <h2>Execution Logs</h2>
                 <p className="logs-subtitle">
-                  A chronological view of agent and tool activity.
+                  A chronological view of saved agent activity.
                 </p>
               </div>
 
               <span className="illustrative-tag">
-                Sample events
+                {events.length} events
               </span>
             </div>
 
             <div className="logs-table">
-
               <div className="logs-table-header">
                 <span>EVENT</span>
                 <span>ACTIVITY DESCRIPTION</span>
                 <span>TIME</span>
               </div>
 
-              {sampleLogs.map((log, index) => (
-                <div className="log-row" key={index}>
+              {events.length > 0 ? (
+                events.map((event, index) => (
+                  <div className="log-row" key={event.id || index}>
+                    <div className="log-event">
+                      <span className="log-icon green">✳</span>
+                      <strong>{formatEventType(event)}</strong>
+                    </div>
 
-                  <div className="log-event">
-                    <span className={`log-icon ${log.color}`}>
-                      {log.icon}
+                    <p className="log-description">
+                      {getEventDescription(event)}
+                    </p>
+
+                    <span className="log-time">
+                      {getEventTime(event)}
                     </span>
-
-                    <strong>{log.type}</strong>
                   </div>
-
-                  <p className="log-description">
-                    {log.description}
-                  </p>
-
-                  <span className="log-time">
-                    {log.time}
-                  </span>
+                ))
+              ) : (
+                <div className="response-placeholder">
+                  <p>No execution events yet.</p>
+                  <span>Run an agent task to see its activity logs.</span>
                 </div>
-              ))}
+              )}
             </div>
 
             <div className="logs-footer">
               <span className="status-dot"></span>
-              Sample timeline · Live logging will be enabled after integration.
+              Logs are retrieved from the backend execution endpoint.
             </div>
           </section>
 
-          {/* FOOTER */}
           <footer className="page-footer">
             <span>AI Agent Activity Logger</span>
             <span>Multi-Agent Execution & Observability Platform</span>
           </footer>
-
         </div>
       </main>
     </div>
