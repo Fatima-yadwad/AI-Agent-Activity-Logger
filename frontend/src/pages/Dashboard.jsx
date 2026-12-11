@@ -29,6 +29,24 @@ function getEventDescription(event) {
 
   if (typeof details === "string") return details;
 
+  if (event.event_type === "tool_call") {
+    return `${details.tool_name || event.action_name || "Tool"} input: ${
+      JSON.stringify(details.input ?? details.arguments ?? {})
+    }`;
+  }
+
+  if (event.event_type === "tool_result") {
+    if (details.error_summary) {
+      return `${details.tool_name || event.action_name || "Tool"} failed: ${
+        details.error_summary
+      }`;
+    }
+
+    return `${details.tool_name || event.action_name || "Tool"} result: ${
+      JSON.stringify(details.output ?? details.result ?? "")
+    }`;
+  }
+
   return (
     details.description ||
     details.content ||
@@ -177,11 +195,27 @@ function Dashboard() {
         err.response?.data?.detail ||
         err.message ||
         "Could not connect to the backend.";
+      const failedExecutionId =
+        err.response?.headers?.["x-execution-id"] || "";
 
       setError(message);
       setStatus("Execution failed");
       setResponse("");
       setEvents([]);
+      setExecutionId(failedExecutionId);
+
+      if (failedExecutionId) {
+        try {
+          const logData = await getExecutionLogs(failedExecutionId);
+          setEvents(Array.isArray(logData) ? logData : []);
+        } catch (logsError) {
+          const logsMessage =
+            logsError.response?.data?.detail ||
+            logsError.message ||
+            "Unable to load execution logs.";
+          setError(`${message} ${logsMessage}`);
+        }
+      }
     } finally {
       setLoading(false);
     }
@@ -543,18 +577,36 @@ function Dashboard() {
                     key={event.id || index}
                   >
                     <div className="log-event">
-                      <span className="log-icon green">
+                      <span
+                        className={`log-icon ${
+                          event.event_type === "tool_result"
+                            ? event.status === "success"
+                              ? "green"
+                              : "orange"
+                            : "green"
+                        }`}
+                      >
                         ✳
                       </span>
 
                       <strong>
                         {formatEventType(event)}
+                        {event.status
+                          ? ` · ${event.status.toUpperCase()}`
+                          : ""}
                       </strong>
                     </div>
 
-                    <p className="log-description">
-                      {getEventDescription(event)}
-                    </p>
+                    <div>
+                      <p className="log-description">
+                        {getEventDescription(event)}
+                      </p>
+                      {event.duration_ms != null && (
+                        <p className="log-description">
+                          Duration: {event.duration_ms} ms
+                        </p>
+                      )}
+                    </div>
 
                     <span className="log-time">
                       {getEventTime(event)}

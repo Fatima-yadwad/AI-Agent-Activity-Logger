@@ -34,12 +34,13 @@ class SelectorOrchestrator:
 
         return self.requirement_agent
 
-    async def execute(self, task: str) -> dict:
+    async def execute(self, task: str, execution_id=None) -> dict:
 
         selected_agent = self.select_agent(task)
 
         result = await selected_agent.execute(
-            task=task
+            task=task,
+            execution_id=execution_id
         )
 
         return {

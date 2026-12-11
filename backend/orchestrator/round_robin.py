@@ -15,7 +15,8 @@ class RoundRobinOrchestrator:
     async def execute(
         self,
         task: str,
-        rounds: int = 1
+        rounds: int = 1,
+        execution_id=None
     ) -> dict:
 
         if rounds < 1:
@@ -31,7 +32,8 @@ class RoundRobinOrchestrator:
 
                 result = await agent.execute(
                     task=task,
-                    context=context
+                    context=context,
+                    execution_id=execution_id
                 )
 
                 results.append(result)

@@ -11,14 +11,15 @@ class ConversationOrchestrator:
         self.requirement_agent = RequirementAgent(gemini)
         self.architect_agent = ArchitectAgent(gemini)
 
-    async def execute(self, task: str) -> dict:
+    async def execute(self, task: str, execution_id=None) -> dict:
 
         events = []
         results = []
 
         # Agent 1: Requirement Analysis
         requirement_result = await self.requirement_agent.execute(
-            task=task
+            task=task,
+            execution_id=execution_id
         )
 
         results.append(requirement_result)
@@ -33,7 +34,8 @@ class ConversationOrchestrator:
         # Agent 2: Software Architecture
         architecture_result = await self.architect_agent.execute(
             task=task,
-            context=requirement_result["response"]
+            context=requirement_result["response"],
+            execution_id=execution_id
         )
 
         results.append(architecture_result)

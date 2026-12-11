@@ -11,6 +11,7 @@ from backend.database.models import (
     ActivityLog,
     ExecutionMetric
 )
+from backend.activity_logging.sanitization import sanitize_log_data
 
 
 class ActivityLogger:
@@ -31,7 +32,7 @@ class ActivityLogger:
         db = SessionLocal()
 
         try:
-            details = details or {}
+            details = sanitize_log_data(details or {})
 
             valid_event_types = {
                 "user_input",
