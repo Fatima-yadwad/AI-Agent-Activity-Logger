@@ -6,10 +6,9 @@ from backend.services.gemini_service import GeminiService
 
 class BaseAgent:
     """
-    Foundation for all agents in the activity-logging system.
+    Foundation for all agents.
 
-    Each agent has a name, role, and set of instructions.
-    It delegates text generation to GeminiService.
+    Each agent delegates text generation to GeminiService.
     """
 
     def __init__(
@@ -29,22 +28,17 @@ class BaseAgent:
         task: str,
         context: str = ""
     ) -> dict:
-        """
-        Execute an assigned task and return a structured result.
-        """
 
         prompt = f"""
 Task:
 {task}
 
-Previous context:
-{context}
+Relevant context:
+{context if context else "None"}
 
-Your responsibility:
-{self.instructions}
-
-Complete your assigned task.
-Return a clear and useful response.
+Complete your assigned responsibility.
+Be accurate, concise and avoid repeating information.
+Use clear headings and bullet points where appropriate.
 """
 
         result = await asyncio.to_thread(
